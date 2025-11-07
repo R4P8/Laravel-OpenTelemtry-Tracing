@@ -1,0 +1,116 @@
+version: '3.8'
+
+services:
+
+  app:
+    image: laravelapitest:latest
+    container_name: laravel-app
+    depends_on:
+      - db
+      - otel-collector
+    networks:
+      - observability
+    volumes:
+      - .:/var/www/html
+    expose:
+      - "9000" 
+    environment:
+      APP_ENV: production
+      APP_DEBUG: false
+      APP_KEY: ${APP_KEY}
+
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_DATABASE: ${DB_DATABASE}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+
+      LOG_CHANNEL: stderr
+
+      # 👇 OTEL Laravel → Collector via gRPC
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+      OTEL_SERVICE_NAME: laravel-api
+      OTEL_LOG_LEVEL: debug
+
+  nginx:
+    image: nginx:1.25
+    container_name: laravel-nginx
+    depends_on:
+      - app
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf
+      - .:/var/www/html
+    networks:
+      - observability
+    ports:
+      - "8000:80"
+
+
+  db:
+    image: postgres:15
+    container_name: postgres-db
+    networks:
+      - observability
+    restart: always
+    environment:
+      POSTGRES_DB: ${DB_DATABASE}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: otel-collector
+    volumes:
+      - ./otel-config.yaml:/etc/otelcol/config.yaml
+    command: ["--config=/etc/otelcol/config.yaml"]
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+      - "8888:8888"
+      - "9464:9464"
+    depends_on:
+      - jaeger
+    networks:
+      - observability
+      - monitoring
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    container_name: jaeger
+    ports:
+      - "16686:16686"
+    networks:
+      - observability
+      - monitoring
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana00
+    depends_on:
+      - loki
+      - jaeger
+    networks:
+      - monitoring
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+
+volumes:
+  postgres_data:
+  loki_data:
+  grafana_data:
+
+networks:
+  observability:
+  monitoring:
